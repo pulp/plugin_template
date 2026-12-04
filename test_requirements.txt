@@ -1,4 +1,0 @@
--r requirements.txt
-check-manifest
-mock
-pytest

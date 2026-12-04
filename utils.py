@@ -29,7 +29,7 @@ def to_camel(name):
     """
     Convert plugin name from snake to camel case
     """
-    return name.title().replace("_", "")
+    return to_snake(name).title().replace("_", "")
 
 
 def to_caps(name):
@@ -48,7 +48,7 @@ def to_dash(name):
 
 def to_snake(name):
     """
-    Convert plugin name from snake case to dash representation
+    Convert plugin name from dash representation to snake case
     """
     return name.replace("-", "_")
 
@@ -64,6 +64,49 @@ def from_yaml(data):
 
 
 # Information gathering
+
+
+CORE_TEMPLATE_URL = "https://raw.githubusercontent.com/pulp/pulpcore/main/template_config.yml"
+CORE_PYPI_URL = "https://pypi.org/pypi/pulpcore/json"
+# Pulpcore 3.25 was the first release in the 15-minor cadence.
+FIRST_BREAKING_MINOR = 25
+BREAKING_RELEASE_INTERVAL = 15
+
+
+def pulpcore_requirement() -> str:
+    """Choose a released compatibility window for a new plugin."""
+    with requests_cache.CachedSession(
+        Path(__file__).parent / ".requests_cache", expire_after=timedelta(days=1)
+    ) as session:
+        response = session.get(CORE_PYPI_URL, timeout=15)
+        response.raise_for_status()
+        latest = max(
+            version
+            for tag, files in response.json()["releases"].items()
+            if not (version := Version(tag)).is_prerelease
+            and any(not file["yanked"] for file in files)
+        )
+        if latest.major != 3 or latest.minor < FIRST_BREAKING_MINOR:
+            raise ValueError(f"Unknown Pulp Plugin API release cadence for pulpcore {latest}")
+
+        response = session.get(CORE_TEMPLATE_URL, timeout=15)
+        response.raise_for_status()
+        supported = yaml.safe_load(response.text)["supported_release_branches"]
+
+    cycle = (latest.minor - FIRST_BREAKING_MINOR) // BREAKING_RELEASE_INTERVAL
+    first_minor = FIRST_BREAKING_MINOR + cycle * BREAKING_RELEASE_INTERVAL
+    next_minor = first_minor + BREAKING_RELEASE_INTERVAL
+    # A breaking release can land before any branch in its window is designated supported.
+    first_supported = min(
+        (
+            branch.minor
+            for value in supported
+            if (branch := Version(value)).major == latest.major
+            and first_minor <= branch.minor <= latest.minor
+        ),
+        default=first_minor,
+    )
+    return f"pulpcore>={latest.major}.{first_supported}.0,<{latest.major}.{next_minor}"
 
 
 def ci_update_branches(config):

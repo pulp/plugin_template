@@ -2,7 +2,7 @@
 
 We have provided detailed documentation for ways in which you can
 contribute to Pulp here:
-https://pulpproject.org/dev/
+https://pulpproject.org/pulpcore/docs/dev/tutorials/quickstart/
 
 This documentation includes:
 

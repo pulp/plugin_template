@@ -5,7 +5,6 @@ Check `Plugin Writer's Guide`_ for more details.
     https://pulpproject.org/pulpcore/docs/dev/
 """
 
-from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -19,7 +18,6 @@ from pulpcore.plugin.serializers import (
     RepositorySyncURLSerializer,
 )
 from pulpcore.plugin.tasking import dispatch
-from pulpcore.plugin.models import ContentArtifact
 
 from . import models, serializers, tasks
 
@@ -36,13 +34,22 @@ class {{ plugin_app_label | camel }}ContentFilter(core.ContentFilter):
         ]
 
 
+# Choose a base viewset from pulpcore.plugin.viewsets to match the serializer and create workflow.
+# - SingleArtifactContentSerializer or MultipleArtifactContentSerializer: ContentViewSet
+#   with a custom create() that links existing artifacts.
+# - NoArtifactContentSerializer: NoArtifactContentViewSet for creation from metadata alone.
+# - SingleArtifactContentUploadSerializer: SingleArtifactContentUploadViewSet to store a file.
+# - NoArtifactContentUploadSerializer: NoArtifactContentUploadViewSet to process a file without
+#   storing it as an artifact.
+# Use ReadOnlyContentViewSet for content created only by sync or other tasks.
+# Remove the create() stub when using a base that supplies creation or exposes read-only routes.
 class {{ plugin_app_label | camel }}ContentViewSet(core.ContentViewSet):
     """
     A ViewSet for {{ plugin_app_label | camel }}Content.
 
     Define endpoint name which will appear in the API endpoint for this content type.
     For example::
-        https://pulp.example.com/pulp/api/v3/content/{{ plugin_app_label | dash }}/units/
+        https://pulp.example.com/pulp/api/v3/content/{{ plugin_app_label }}/{{ plugin_app_label | dash }}/
 
     Also specify queryset and serializer for {{ plugin_app_label | camel }}Content.
     """
@@ -52,59 +59,9 @@ class {{ plugin_app_label | camel }}ContentViewSet(core.ContentViewSet):
     serializer_class = serializers.{{ plugin_app_label | camel }}ContentSerializer
     filterset_class = {{ plugin_app_label | camel }}ContentFilter
 
-    @transaction.atomic
-    def create(self, request):
-        """
-        Perform bookkeeping when saving Content.
-
-        "Artifacts" need to be popped off and saved indpendently, as they are not actually part
-        of the Content model.
-        """
-        return Response({}, status=status.HTTP_501_NOT_IMPLEMENTED)
-        # This requires some choice. Depending on the properties of your content type - whether it
-        # can have zero, one, or many artifacts associated with it, and whether any properties of
-        # the artifact bleed into the content type (such as the digest), you may want to make
-        # those changes here.
-
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        # A single artifact per content, serializer subclasses SingleArtifactContentSerializer
-        # ======================================
-        # _artifact = serializer.validated_data.pop("_artifact")
-        # # you can save model fields directly, e.g. .save(digest=_artifact.sha256)
-        # content = serializer.save()
-        #
-        # if content.pk:
-        #     ContentArtifact.objects.create(
-        #         artifact=artifact,
-        #         content=content,
-        #         relative_path= ??
-        #     )
-        # =======================================
-
-        # Many artifacts per content, serializer subclasses MultipleArtifactContentSerializer
-        # =======================================
-        # _artifacts = serializer.validated_data.pop("_artifacts")
-        # content = serializer.save()
-        #
-        # if content.pk:
-        #   # _artifacts is a dictionary of {"relative_path": "artifact"}
-        #   for relative_path, artifact in _artifacts.items():
-        #       ContentArtifact.objects.create(
-        #           artifact=artifact,
-        #           content=content,
-        #           relative_path=relative_path
-        #       )
-        # ========================================
-
-        # No artifacts, serializer subclasses NoArtifactContentSerialier
-        # ========================================
-        # content = serializer.save()
-        # ========================================
-
-        headers = self.get_success_headers(serializer.data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+    def create(self, request, **kwargs):
+        """Implement an upload workflow for the content type."""
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
 
 
 class {{ plugin_app_label | camel }}RemoteFilter(RemoteFilter):
@@ -130,6 +87,7 @@ class {{ plugin_app_label | camel }}RemoteViewSet(core.RemoteViewSet):
     endpoint_name = "{{ plugin_app_label | dash }}"
     queryset = models.{{ plugin_app_label | camel }}Remote.objects.all()
     serializer_class = serializers.{{ plugin_app_label | camel }}RemoteSerializer
+    filterset_class = {{ plugin_app_label | camel }}RemoteFilter
 
 
 class {{ plugin_app_label | camel }}RepositoryViewSet(core.RepositoryViewSet, ModifyRepositoryActionMixin):
@@ -144,7 +102,7 @@ class {{ plugin_app_label | camel }}RepositoryViewSet(core.RepositoryViewSet, Mo
     queryset = models.{{ plugin_app_label | camel }}Repository.objects.all()
     serializer_class = serializers.{{ plugin_app_label | camel }}RepositorySerializer
 
-    # This decorator is necessary since a sync operation is asyncrounous and returns
+    # This decorator is necessary since a sync operation is asynchronous and returns
     # the id and href of the sync task.
     @extend_schema(
         description="Trigger an asynchronous task to sync content.",
@@ -152,19 +110,22 @@ class {{ plugin_app_label | camel }}RepositoryViewSet(core.RepositoryViewSet, Mo
         responses={202: AsyncOperationResponseSerializer},
     )
     @action(detail=True, methods=["post"], serializer_class=RepositorySyncURLSerializer)
-    def sync(self, request, pk):
+    def sync(self, request, pk, **kwargs):
         """
         Dispatches a sync task.
         """
         repository = self.get_object()
-        serializer = RepositorySyncURLSerializer(data=request.data, context={"request": request})
+        serializer = self.get_serializer(
+            data=request.data, context={**self.get_serializer_context(), "repository_pk": repository.pk}
+        )
         serializer.is_valid(raise_exception=True)
-        remote = serializer.validated_data.get("remote")
+        remote = serializer.validated_data.get("remote", repository.remote)
         mirror = serializer.validated_data.get("mirror")
 
         result = dispatch(
             tasks.synchronize,
-            [repository, remote],
+            exclusive_resources=[repository],
+            shared_resources=[remote],
             kwargs={
                 "remote_pk": str(remote.pk),
                 "repository_pk": str(repository.pk),
@@ -195,13 +156,13 @@ class {{ plugin_app_label | camel }}PublicationViewSet(core.PublicationViewSet):
     queryset = models.{{ plugin_app_label | camel }}Publication.objects.exclude(complete=False)
     serializer_class = serializers.{{ plugin_app_label | camel }}PublicationSerializer
 
-    # This decorator is necessary since a publish operation is asyncrounous and returns
+    # This decorator is necessary since a publish operation is asynchronous and returns
     # the id and href of the publish task.
     @extend_schema(
         description="Trigger an asynchronous task to publish content",
         responses={202: AsyncOperationResponseSerializer},
     )
-    def create(self, request):
+    def create(self, request, **kwargs):
         """
         Publishes a repository.
 
@@ -214,7 +175,7 @@ class {{ plugin_app_label | camel }}PublicationViewSet(core.PublicationViewSet):
 
         result = dispatch(
             tasks.publish,
-            [repository_version.repository],
+            shared_resources=[repository_version.repository],
             kwargs={"repository_version_pk": str(repository_version.pk)},
         )
         return core.OperationPostponedResponse(result, request)

@@ -7,5 +7,5 @@ class {{ plugin_name | camel }}PluginAppConfig(PulpPluginAppConfig):
     name = "{{ plugin_name | snake }}.app"
     label = "{{ plugin_app_label }}"
     version = "{{ current_version }}"
-    python_package_name = "{{ plugin_name }}"
+    python_package_name = "{{ plugin_name | dash }}"
     domain_compatible = True

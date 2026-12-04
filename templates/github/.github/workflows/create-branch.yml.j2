@@ -31,7 +31,7 @@ jobs:
 
       {{ setup_python() | indent(6) }}
 
-      {{ install_python_deps(["bump-my-version", "packaging", "-r", "plugin_template/requirements.txt"]) | indent(6) }}
+      {{ install_python_deps(["bump-my-version", "-r", "plugin_template/requirements.txt"]) | indent(6) }}
 
       {{ set_secrets(path=plugin_name) | indent(6) }}
 
