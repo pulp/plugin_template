@@ -29,7 +29,7 @@ def to_camel(name):
     """
     Convert plugin name from snake to camel case
     """
-    return name.title().replace("_", "")
+    return to_snake(name).title().replace("_", "")
 
 
 def to_caps(name):
@@ -48,7 +48,7 @@ def to_dash(name):
 
 def to_snake(name):
     """
-    Convert plugin name from snake case to dash representation
+    Convert plugin name from dash representation to snake case
     """
     return name.replace("-", "_")
 

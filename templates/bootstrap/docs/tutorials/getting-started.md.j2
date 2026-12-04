@@ -1,0 +1,40 @@
+# Run {{ plugin_name | dash }} locally
+
+> **Note:** This guide is to help new plugin writers get started with developing their plugin. Make sure to delete this and write new docs for your users once you are ready to publish your plugin!
+
+Use [OCI Env](https://pulpproject.org/oci_env/docs/dev/tutorials/quickstart/) for a local Pulp stack with PostgreSQL, the API, the content app, and a worker.
+
+1. Put the `oci_env`, `pulpcore`, and `{{ plugin_name }}` checkouts beside one another. Use a Pulpcore checkout whose version satisfies the requirement in this plugin's `pyproject.toml`.
+2. In the `oci_env` checkout, copy `compose.env.example` to `compose.env` if you are setting up OCI Env for the first time. Include the plugin in `DEV_SOURCE_PATH`.
+
+   ```dotenv
+   DEV_SOURCE_PATH=pulpcore:{{ plugin_name }}
+   ```
+
+3. Build and start the environment. Generate the initial migration if the plugin has none yet, then apply it.
+
+   ```bash
+   oci-env compose build
+   oci-env compose up -d
+   oci-env exec pulpcore-manager makemigrations {{ plugin_app_label }}
+   oci-env exec pulpcore-manager migrate
+   ```
+
+   Commit the generated migration under `{{ plugin_name | snake }}/app/migrations/`.
+
+4. Check that `{{ plugin_app_label }}` appears in the status response's `versions` list. Then list the plugin's remotes and content. An empty list is expected on a fresh instance.
+
+   ```bash
+   curl --fail http://localhost:5001/pulp/api/v3/status/
+   curl --fail --user admin:password http://localhost:5001/pulp/api/v3/remotes/{{ plugin_app_label }}/{{ plugin_app_label | dash }}/
+   curl --fail --user admin:password http://localhost:5001/pulp/api/v3/content/{{ plugin_app_label }}/{{ plugin_app_label | dash }}/
+   ```
+
+   These commands use the OCI Env defaults with domains disabled. For a domain-enabled instance, put the domain after the API root in the remote and content URLs, for example `/pulp/default/api/v3/remotes/{{ plugin_app_label }}/{{ plugin_app_label | dash }}/`.
+
+## Add support for your content format
+
+- Define the content fields and their per-domain identity in `{{ plugin_name | snake }}/app/models.py`. Add fields exposed through the API to `{{ plugin_name | snake }}/app/serializers.py`.
+- Implement `parse_manifest()` in `{{ plugin_name | snake }}/app/tasks/synchronizing.py` before syncing. The stage uses the entries you yield to save content and link artifacts.
+- The publish task serves artifacts at their existing relative paths. Add a generated index or other metadata in `{{ plugin_name | snake }}/app/tasks/publishing.py` if your clients need it.
+- If clients upload content directly, implement the upload action and add tests under `{{ plugin_name | snake }}/tests/`. See [OCI Env's test guide](https://pulpproject.org/oci_env/docs/dev/guides/run-tests/) for generating bindings and running tests.
