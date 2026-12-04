@@ -7,8 +7,6 @@ Check `Plugin Writer's Guide`_ for more details.
 
 from gettext import gettext as _
 
-from rest_framework import serializers
-
 from pulpcore.plugin import serializers as platform
 
 from . import models
@@ -29,7 +27,7 @@ class {{ plugin_app_label | camel }}ContentSerializer(platform.SingleArtifactCon
 
     For example::
 
-    field1 = serializers.TextField()
+    field1 = serializers.CharField()
     field2 = serializers.IntegerField()
     field3 = serializers.CharField()
 
@@ -41,7 +39,7 @@ class {{ plugin_app_label | camel }}ContentSerializer(platform.SingleArtifactCon
     """
 
     class Meta:
-        fields = platform.SingleArtifactContentSerializer.Meta.fields
+        fields = platform.SingleArtifactContentSerializer.Meta.fields + ("name",)
         model = models.{{ plugin_app_label | camel }}Content
 
 
@@ -132,7 +130,7 @@ class {{ plugin_app_label | camel }}DistributionSerializer(platform.Distribution
         required=False,
         help_text=_("Publication to be served"),
         view_name_pattern=r"publications(-.*/.*)?-detail",
-        queryset=models.Publication.objects.exclude(complete=False),
+        queryset=models.{{ plugin_app_label | camel }}Publication.objects.filter(complete=True),
         allow_null=True,
     )
 

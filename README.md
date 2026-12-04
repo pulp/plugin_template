@@ -1,5 +1,4 @@
-This is the ``plugin_template`` repository to help plugin writers get started and write their own
-plugin for [Pulp Project 3.0+](https://pypi.python.org/pypi/pulpcore/).
+This is the ``plugin_template`` repository to help plugin writers get started and write their own plugin for [Pulp Project 3.0+](https://pypi.python.org/pypi/pulpcore/).
 
 # Plugin Writing Walkthrough
 
@@ -10,35 +9,201 @@ This guide specifically details *how* you write a new content plugin.
 
 # Generate a plugin template config for a new Pulp plugin
 
-The first step is to create a `template_config.yml` for your new plugin. This file contains
-settings used by the `./plugin-template` command when generating new plugins and for future updates.
+The first step is to create a `template_config.yml` for your new plugin. This file contains settings used by the `./plugin-template` command when generating new plugins and for future updates. 
+
+0. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use Python 3.11 or newer.
 
 1. Clone this repository
 
-   ``$ git clone https://github.com/pulp/plugin_template.git``
+   ```bash
+   git clone https://github.com/pulp/plugin_template.git
+   cd plugin_template
+   ```
 
-   ``$ cd plugin_template``
+2. Run the provided `--generate-config` command:
 
-2. Run the provided ``./plugin-template --generate-config ``
+   ```bash
+   uv run --script ./plugin-template --generate-config --plugin-app-label <label> PLUGIN_NAME
+   ```
 
-   ``$ ./plugin-template --generate-config --plugin-app-label <label> PLUGIN_NAME``
+   **NOTE** : The `plugin-app-label` should identify the content type which you would like to support, e.g. `rubygem` or `maven`. The `PLUGIN_NAME` is usually `pulp_` prepended to the `--plugin-app-label`, e.g. `pulp_maven`.
 
-   **NOTE** : The `plugin-app-label` should identify the content type which you would like to
-   support, e.g. `rubygem` or `maven`. The `PLUGIN_NAME` is usually `pulp_` or `pulp-` prepended
-   to the `--plugin-app-label`, e.g. `pulp_maven`.
+The first time this command is run, a new directory by the name of PLUGIN_NAME is created inside the parent directory of the `plugin_template` directory. You can change the directory the plugin is placed in with `--plugin-root-dir`. The `template_config.yml` is written to the root of this new directory. It is filled with default values for various aspects of the plugin scaffolding. You can edit them according to your needs to control subsequent calls to `plugin-template`.
 
-The first time this command is run, a new directory by the name of PLUGIN_NAME is created inside
-the parent directory of the `plugin_template` directory. The `template_config.yml` is written to
-the root of this new directory.
-It is filled with default values for various aspects of the plugin scaffolding.
-You can edit them according to your needs to control subsequent calls to `plugin-template`.
+Check out the configuration section for the list of available settings to configure.
 
-The following settings are stored in `template_config.yml`.
+# Bootstrap a new Pulp plugin
+
+The next step is to bootstrap the plugin. This will create a functional but useless plugin, with minimal code and tests.
+
+1. Run the `plugin-template --bootstrap` command. This will create a skeleton for your plugin. It will contain a `pyproject.toml`, expected plugin layout and stubs for necessary classes, methods, and tests.
+
+   ```bash
+   uv run --script ./plugin-template --bootstrap PLUGIN_NAME
+   ```
+
+2. Open `pyproject.toml` and edit the `authors` field and `[project.urls]` section.
+
+  **Note** : Regenerating the *bootstrap* section at a later time will reset all files to their original state, which is almost always not intended.
+
+# Setup your Developer Environment
+
+With the newly generated files is a getting started guide at `docs/tutorials/getting-started.md`. In this doc is the instructions for setting up our developer environment tool, [the OCI env](https://github.com/pulp/oci_env/), and testing that Pulp can start with your new plugin.
+
+# Customize your Plugin's Behavior
+
+Now that you have your new plugin and developer environment setup, it is time to start writing code.
+
+First, it is helpful to look at the [overview](https://pulpproject.org/pulpcore/docs/dev/learn/plugin-concepts/) of Pulp Models to understand how Pulp fits these pieces together.
+
+Bootstrapping created various new endpoints (e.g. remote, repository and content). Additional information should be added to these to tell Pulp how to handle your content.
+
+For each of these endpoints, the bootstrap has created a `model`, a `serializer` and a `viewset`.
+The [model](https://docs.djangoproject.com/en/5.2/topics/db/models/) is how the data is stored in the database.
+The [serializer](http://www.django-rest-framework.org/api-guide/serializers/) converts complex data to easily parsable types (XML, JSON).
+The [viewset](http://www.django-rest-framework.org/api-guide/viewsets/) provides the handlers to serve/receive the serialized data.
+
+Always subclass the relevant model, serializer, and viewset from the `pulpcore.plugin` namespace. Pulp provides custom behavior for these, and although implementation details are located in `pulpcore.app`, plugins should always use `pulpcore.plugin` instead, since `pulpcore.plugin` gurantees the plugin API semantic versioning
+
+## Content
+
+The first model you will want to spend time modifying is the Content model, located in the `PLUGIN_NAME/app/models.py` file. Add any fields that correspond to the metadata of your content, the could be the project name, the author name, or any other type of metadata.
+
+The `TYPE` class attribute is used to define the content subtype, it'll appear in the URL of the content endpoints/HREF as `pulp/api/v3/content/APP_LABEL/TYPE/`. Each content type should have a `_pulp_domain` relation so that the same content can live in multiple domains. Here is an example for a plugin named `pulp_foo`:
+
+```python
+from django.db import models
+from pulpcore.plugin.models import Content
+from pulpcore.plugin.util import get_domain_pk
+
+class FooContent(Content):
+    TYPE = "foo"
+
+    filename = models.TextField(blank=False)
+    _pulp_domain = models.ForeignKey("core.Domain", default=get_domain_pk, on_delete=models.PROTECT)
+
+    class Meta:
+        default_related_name = "%(app_label)s_%(model_name)s"
+        unique_together = ("filename", "_pulp_domain")
+```
+
+After adding the model, you can generate the migration with:
+
+```bash
+oci-env pulpcore-manager makemigrations {{ plugin_app_label }}
+```
+
+Afterwards you should edit the model's serializer located in `PLUGIN_NAME/app/serializers.py` and add any field you want to expose to the user. Then go and edit the model's viewset in `PLUGIN_NAME/app/viewsets.py` to add filters for list endpoint and choose the upload behavior.
+
+## Remote
+
+Remotes provide metadata about how content should be downloaded into Pulp, such as the URL of the remote source, the download policy, and some authentication settings. The base `Remote` class provided by Pulp Platform provides support for concurrent downloading of remote content.
+
+## Repository
+
+A Repository knows the specifics of which Content it supports and defines how to create new RepositoryVersions. It is also responsible for validating that those RepositoryVersions are valid.
+
+It is important to set the `CONTENT_TYPES` and `REMOTE_TYPES` class fields on the Repository so that Pulp knows what content the repository can store and which remotes can attach to the repository.
+
+Finally, the generated Repository ViewSet contains a sync action stub that will allow users to dispatch a task to sync content from a remote into the repository. The sync task is only partially generated in `PLUGIN_NAME/app/tasks/synchronizing.py` and requires further input. Open the file and follow the linked sync docs to finish the code for the task.
+
+# Write Tests for your Plugin
+
+The next step is to add some tests to your plugin. There are two types of tests used in Pulp:
+
+    * Unittests are meant to test the interface of a specific unit utilizing a test database.
+    * Functional tests are meant to test certain workflows utilizing a running instance of pulp.
+
+## Unit Tests
+
+New code you added is encouraged to have basic unit tests that demonstrate that units (function, method or class instance) are working correctly.
+
+The unit tests for your plugin live in `PLUGIN_NAME/tests/unit/`.
+
+## Functional Tests
+
+Functional tests verify a specific feature. In general functional tests tend to answer the question "As an user can I do this?"
+
+It is highly encouraged to accompany new features with functional tests, they should live in `PLUGIN_NAME/tests/functional/api/`.
+
+See the [`pulp-file` functional tests](https://github.com/pulp/pulpcore/tree/main/pulp_file/tests/functional) for examples and the [OCI Env test guide](https://pulpproject.org/oci_env/docs/dev/guides/run-tests/) for how to run them in your dev environment.
+
+# Add CI configuration to your Pulp plugin
+
+After adding tests you should next add Github Actions workflows and scripts for continuous integration. These are highly recommended, as they will make continuous verification of your plugin's functionality much easier.
+
+1. Run the `./plugin-template --github` command to generate the CI config based on the settings in `template_config.yml`.
+
+```bash
+uv run --script ./plugin-template --github PLUGIN_NAME
+```
+
+Running the command again will update the plugin with the latest Github Actions CI configuration provided by the plugin-template.
+
+# Add Documentation to your Pulp plugin
+
+Finally you should add documentation for users and devlopers of your new plugin! Pulp has a dedicated documentation tool that aggregates docs from subscribed plugins and handles its publishing.
+
+To learn more about how it works and how to include your plugin, check out [pulp-docs documentation](https://pulpproject.org/pulp-docs/docs/dev/).
+
+# A Plugin Completeness Checklist
+
+- [ ] Plugin django app is defined using PulpAppConfig as a parent
+- [ ] Plugin entry point is defined
+- [ ] Necessary models/serializers/viewsets are defined. At a minimum:
+    - [ ] models for plugin content type, repository, remote
+    - [ ] serializers for plugin content type, repository, remote
+    - [ ] viewset for plugin content type, repository, remote
+- [ ] Database migrations are generated and committed
+- [ ] Errors are handled according to Pulp conventions
+- [ ] Docs for plugin are available (any location and format preferred and provided by plugin writer)
+
+# Configuration reference
+
+## Plugin and releases
+
+```bash
+  plugin_name           The name of the GitHub repository and general name of the plugin.
+
+  plugin_app_label      The Django app label. If plugin is named 'pulp_test', then this is 'test'.
+
+  plugin_default_branch The default branch in your plugin repo, defaults to 'main'.
+
+  plugins               List of dictionaries with `app_label` and `name` as keys. One entry per
+                        plugin resident in this repository.
+
+  github_org            The Github organization to use for the plugin.
+
+  latest_release_branch A pointer to the currently latest release branch (this is automatically
+                        updated).
+
+  supported_release_branches
+                        Specify the release branches that should receive regular CI updates.
+
+  release_user          The GitHub user that is associated with the RELEASE_TOKEN secret on GitHub.
+                        The username and token are used to push the Changelog and version bump commits
+                        created by the release workflow. The default is 'pulpbot'.
+
+  release_email         The email address associated with the release_user.
+
+  deploy_to_pypi        Include a Github Actions job that publishes builds to PyPI.
+
+  deploy_client_to_pypi Include a Github Actions job that publishes a client library to PyPI.
+
+                        This job uses the OpenAPI schema for the plugin to generate a Python
+                        client library using openapi-generator-cli.
+
+  deploy_client_to_rubygems
+                        Include a Github Actions job that publishes a client library to RubyGems.org.
+
+```
+
+## Checks and test scenarios
 
 ```bash
   check_commit_message  Include inspection of commit message for a reference to an issue in
-                        pulp.plan.io.
-
+                        GitHub and for a changelog fragment.
+            
   check_manifest        Runs check-manifest to see if any files that were unintentionally left out
                         of MANIFEST.in. For more info, see https://pypi.org/project/check-manifest/.
 
@@ -47,55 +212,35 @@ The following settings are stored in `template_config.yml`.
 
   core_import_allowed   A list of string patterns to be allowed to import from pulpcore explicitly.
 
-  coverage              Include collection of coverage and reporting to coveralls.io
+  lint_ignore           List of paths to exclude from Ruff.
 
-  deploy_client_to_pypi Include a Github Actions job that publishes a client library to PyPI.
-
-                        This job only executes when a tag is associated with the commit being
-                        built. When enabling this job, the user is expected to provide a
-                        secure environment variable called PYPI_API_TOKEN. The variable can
-                        be added in the Github secrets settings page for the repository[0].
-
-                        This job uses the OpenAPI schema for the plugin to generate a Python
-                        client library using openapi-generator-cli.
-
-  deploy_client_to_rubygems
-                        Include a Github Actions job that publishes a client library to RubyGems.org.
-
-                        This job only executes when a tag is associated with the commit being
-                        built. When enabling this job, the user is expected to provide a
-                        secure environment variable called RUBYGEMS_API_KEY. The variable can
-                        be added in the Github secrets settings page for the repository.
-
-  deploy_to_pypi        Include a Github Actions job that publishes builds to PyPI
-
-                        This job only executes when a tag is associated with the commit being
-                        built. When enabling this job, the user is expected to provide a
-                        secure environment variable called PYPI_API_TOKEN. The variable can
-                        be added in the Github secrets settings page for the repository[0].
-
-  docker_fixtures       In Github Actions, use the pulp-fixtures docker container to serve up
-                        fixtures instead of using fedorapeople.org.
-
-  github_org            The Github organization to use for the plugin.
-
-  latest_release_branch A pointer to the currently latest release branch (this is automatically
-                        updated).
-
-  os_required_packages  A list of packages to be installed on the host OS (Ubuntu) in the build
-                        step.
+  lint_requirements     Boolean (defaults True), checks dependency declarations in `pyproject.toml`
 
   parallel_test_workers Run tests in parallel using `pytest-xdist` with N parallel runners. This
                         settings specifies N. By default it is 8.
 
-  plugin_app_label      Suppose our plugin is named 'pulp_test', then this is 'test'
+  test_azure            Include azure job for running tests using [azurite](https://github.com/Azure/Azurite)
+                        to emulate Azure.
 
-  plugin_default_branch The default branch in your plugin repo, defaults to 'main'.
+  test_gcp              Include gcp job for running tests using [fake-gcs-server](https://github.com/fsouza/fake-gcs-server)
+                        to emulate GCP.
 
-  plugin_name           Suppose our plugin is named 'pulp_test', then this is 'pulp_test'
+  test_lowerbounds      Include lowerbounds job for running tests using lower bounds found in requirements.txt.
 
-  plugins               List of dictionaries with `app_label` and `name` as keys. One entry per
-                        plugin resident in this repository.
+  test_s3               Include s3 job for running tests using [rustfs](https://github.com/rustfs/rustfs)
+                        to emulate S3.
+
+  test_performance      Include a nightly job that runs a script to test performance. If using a
+                        list, a separate job will run a specific performance test file for each
+                        entry in the list. Otherwise, all performance tests will be run together.
+
+  test_cli              Run the pulp-cli tests as part of the CI tests.
+
+  cli_package           The name of the plugins cli package, if it exists
+
+  cli_repo              The GitHub repo where the plugins cli package lives.
+
+  test_deprecations     Check the Pulp logs for any deprecation warnings after tests.
 
   pulp_settings         A dictionary of settings that the plugin tests require to be set.
 
@@ -112,17 +257,31 @@ The following settings are stored in `template_config.yml`.
                         layers in Containerfile configuring the base Pulp image. `<scenario>` is one
                         of "azure", "s3", "gcp".
 
-  release_user          The GitHub user that is associated with the RELEASE_TOKEN secret on GitHub.
-                        The username and token are used to push the Changelog and version bump commits
-                        created by the release workflow. The default is 'pulpbot'.
+  disabled_redis_runners
+                        A list of test runners that should have the Redis service disabled. By
+                        default, all runners execute tests with the Redis service enabled. The list
+                        can be adjusted by specifying the names of runners (e.g., [s3, azure]).
+  
+```
 
-  release_email         The email address associated with the release_user.
+## CI environment
 
-  run_pulpcore_tests_for_plugins
-                        Pulpcore ships some functional tests that make sense for plugins to run.
-                        These are pytest marked with the `from_pulpcore_for_all_plugins`. If true,
-                        the CI will run an additional pytest call running pulpcore tests with that
-                        mark.
+```bash
+  ci_trigger            Value for the `on` clause on workflow/ci.yml (push, pull_request, etc...)
+  
+  ci_env                Environment variables to set for the CI build.
+
+  ci_base_image         The base image used to build the ephemeral test Pulp instance
+
+  sync_ci               Enables a weekly workflow to update the CI files.
+
+  docker_fixtures       In Github Actions, use the pulp-fixtures docker container to serve up
+                        fixtures instead of using fedorapeople.org.
+
+  extra_files           A list of extra test files that should be included on the test Pulp image.
+
+  os_required_packages  A list of packages to be installed on the host OS (Ubuntu) in the build
+                        step.
 
   stalebot              A boolean that indicates whether to use stalebot or not.
 
@@ -133,266 +292,6 @@ The following settings are stored in `template_config.yml`.
                         The number of days of inactivity before an Issue or Pull Request with the stale
                         label is closed.
 
-  supported_release_branches
-                        Specify the release branches that should receive regular CI updates.
-
-  sync_ci               Enables a weekly workflow to update the CI files.
-
-  test_cli              Run the pulp-cli tests as part of the CI tests
-
-  test_performance      Include a nightly job that runs a script to test performance. If using a
-                        list, a separate job will run a specific performance test file for each
-                        entry in the list. Otherwise, all performance tests will be run together.
-
-  disabled_redis_runners
-                        A list of test runners that should have the Redis service disabled. By
-                        default, all runners execute tests with the Redis service enabled. The list
-                        can be adjusted by specifying the names of runners (e.g., [s3, azure]).
-
-  test_azure            Include azure job for running tests using [azurite](https://github.com/Azure/Azurite)
-                        to emulate Azure.
-
-  test_gcp              Include gcp job for running tests using [fake-gcs-server](https://github.com/fsouza/fake-gcs-server)
-                        to emulate GCP.
-
-  test_lowerbounds      Include lowerbounds job for running tests using lower bounds found in requirements.txt.
-
-  test_s3               Include s3 job for running tests using [rustfs](https://github.com/rustfs/rustfs)
-                        to emulate S3.
-
-  ci_trigger            Value for the `on` clause on workflow/ci.yml (push, pull_request, etc...)
-  ci_env                Environment variables to set for the CI build.
-  lint_requirements     Boolean (defaults True) to enable upper bound check on requirements.txt
+  stalebot_limit_to_pulls
+                        Boolean whether stalebot can apply to issues as well.
 ```
-
-# Bootstrap a new Pulp plugin
-
-The next step is to bootstrap the plugin. This will create a functional but useless plugin, with
-minimal code and tests.
-
-1. Run the `plugin-template --bootstrap` command. This will create a skeleton for your plugin. It
-   will contain a ``setup.py``, expected plugin layout and stubs for necessary classes, methods,
-   and tests.
-
-   ``$ ./plugin-template --bootstrap PLUGIN_NAME``
-
-In order to use these tests, you will need to address the "FIXME" messages left in places where
-plugin-writer intervention is required.
-
-At this point, you have a one-off opportunity to use the --all option, which generates everything
-included in the --bootstrap option, as well as documentation, functional and unit test, and Github
-Actions configuration file templates that you require to support a plugin.
-
-  **Note** : Regenerating the *bootstrap* section at a later time will reset all files to their
-  original state, which is almost always not intended.
-
-# Add CI configuration to a Pulp plugin
-
-The next step is to add Github Actions workflows and scripts for continuous integration. These
-are highly recommended, as they will make continuous verification of your plugin's functionality
-much easier.
-
-1. Run the `./plugin-template --github` command to generate the CI config based on the settings in
-   `template_config.yml`.
-
-   ``$ ./plugin-template --github PLUGIN_NAME``
-
-Running the command again will update the plugin with the latest Github Actions CI configuration
-provided by the plugin-template.
-
-# Add Documentation to a Pulp plugin
-
-The next step is to add documentation.
-Pulp has a dedicated documentation tool that aggregates docs from subscribed plugins and handles
-its publishing.
-
-To learn more about how it works and how to include your plugin, check out
-[pulp-docs documentation](https://pulpproject.org/pulp-docs/docs/dev/).
-
-## Discoverability
-
-After bootstrapping, your plugin should be installable and discoverable by Pulp.
-
-1. Install your bootstrapped plugin
-
-    `pip install -e your_plugin_name`
-
-2. Start/restart the Pulp Server
-
-    `django-admin runserver 24817`
-
-3. Check that everything worked and you have a remote endpoint
-
-    `$ http GET http://localhost:24817/pulp/api/v3/remotes/{{ plugin_app_label }}/{{ plugin_app_label | dash }}/`
-
-
-The plugin specific `/pulp/api/v3/content/{{ plugin_app_label | dash }}/` endpoints
-should now also be available, and you can validate this by checking the hosted docs
-http://localhost:24817/pulp/api/v3/docs
-
-Your plugin is discoverable by Pulp because it is [a Django application that subclasses
-pulpcore.plugin.PulpPluginAppConfig]({{ plugin_name | snake }}/app/__init__.py)
-
-
-# Customizing Plugin Behavior
-
-First, look at the [overview](https://pulpproject.org/pulpcore/docs/dev/learn/plugin-concepts/) of Pulp Models to understand how Pulp fits these pieces together.
-
-Bootstrapping created various new endpoints (e.g. remote, repository and content).
-Additional information should be added to these to tell Pulp how to handle your content.
-
-For each of these endpoints, the bootstrap has created a `model`, a `serializer` and a `viewset`.
-The [model](https://docs.djangoproject.com/en/3.2/topics/db/models/) is how the data is stored in the database.
-The [serializer](http://www.django-rest-framework.org/api-guide/serializers/) converts complex data to easily parsable types (XML, JSON).
-The [viewset](http://www.django-rest-framework.org/api-guide/viewsets/) provides the handlers to serve/receive the serialized data.
-
-## Subclassing Content, Remote
-
-Always subclass the relevant model, serializer, and viewset from the `pulpcore.plugin`
-namespace. Pulp provides custom behavior for these, and although implementation details
-are located in `pulpcore.app`, plugins should always use `pulpcore.plugin` instead,
-since `pulpcore.plugin` gurantees the plugin API semantic versioning
-
-Models:
- * model(s) for the specific content type(s) used in plugin, should be subclassed from [pulpcore.plugin.models.Content](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/models/content.py) model
- * model(s) for the plugin specific repository(ies), should be subclassed from [pulpcore.plugin.models.Repository](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/models/repository.py) model
- * model(s) for the plugin specific remote(s), should be subclassed from [pulpcore.plugin.models.Remote](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/models/repository.py) model
-
-Serializers:
- * serializer(s) for plugin specific content type(s), should be subclassed from [pulpcore.plugin.serializers.ContentSerializer](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/serializers/content.py)
- * serializer(s) for plugin specific remote(s), should be subclassed from [pulpcore.plugin.serializers.RemoteSerializer](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/serializers/repository.py)
- * serializer(s) for plugin specific repository(ies), should be subclassed from [pulpcore.plugin.serializers.RepositorySerializer](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/serializers/repository.py)
-
-Viewsets:
- * viewset(s) for plugin specific content type(s), should be subclassed from [pulpcore.plugin.viewsets.ContentViewSet](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/viewsets/content.py)
- * viewset(s) for plugin specific repository(ies), should be subclassed from [pulpcore.plugin.viewsets.RepositoryViewset](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/viewsets/repository.py)
- * viewset(s) for plugin specific remote(s), should be subclassed from [pulpcore.plugin.viewsets.RemoteViewset](https://github.com/pulp/pulpcore/blob/main/pulpcore/app/viewsets/repository.py)
-
-## Content
-
-### Model
-
-First model your content type. This file is located at [{{ plugin_name | snake }}/app/models.py]({{ plugin_name | snake }}/app/models.py).
-Add any fields that correspond to the metadata of your content, the could be the project name, the author name, or any other type of metadata.
-
-The ``TYPE`` class attribute is used for filtering purposes.
-If a uniqueness constraint is needed, add a ``Meta`` class to the model like so:
-
-```
-class {{ plugin_app_label | camel }}Content(Content):
-    TYPE = '{{ plugin_app_label | dash }}'
-    filename = models.TextField(unique=True, db_index=True, blank=False)
-
-    class Meta:
-        unique_together = ('filename',)
-```
-
-After adding the model, you can run the migration with
-
-`pulp-manager makemigrations {{ plugin_app_label }}`
-
-And make sure all your fields are on the {{ plugin_app_label }} database table.
-
-### Serializer
-
-Next, add a corresponding serializer field on the in [{{ plugin_name | snake }}/app/serializers.py]({{ plugin_name | snake }}/app/serializers.py).
-See the [DRF documentation on serializer fields to see what's available](http://www.django-rest-framework.org/api-guide/fields/)
-
-
-### Viewset
-
-Last, add any additional routes to your [{{ plugin_name | snake }}/app/viewsets.py]({{ plugin_name | snake }}/app/viewsets.py).
-The content viewset usually doesn't require any additional routes, so you can leave this alone for now.
-
-
-## Remote
-
-Remotes provide metadata about how content should be downloaded into Pulp, such as the URL of the remote source, the download policy, and some authentication settings. The base ``Remote`` class provided by Pulp Platform provides support for concurrent downloading of remote content.
-
-### Model
-
-First model your remote. This file is located at [{{ plugin_name | snake }}/app/models.py]({{ plugin_name | snake }}/app/models.py).
-Add any fields that correspond to the remote source.
-
-Remember to define the ``TYPE`` class attribute which is used for filtering purposes.
-
-### Serializer
-
-Next, add a corresponding serializer field on the in [{{ plugin_name | snake }}/app/serializers.py]({{ plugin_name | snake }}/app/serializers.py).
-
-### Viewset
-
-Last, add any additional routes to your [{{ plugin_name | snake }}/app/viewsets.py]({{ plugin_name | snake }}/app/viewsets.py).
-The remote viewset usually doesn't require any additinal routes, so you can leave this alone for now.
-
-## Repository
-
-A Repository knows the specifics of which Content it supports and defines how to create new RepositoryVersions.
-It is also responsible for validating that those RepositoryVersions are valid.
-
-### Model
-
-First model your repository. This file is located at [{{ plugin_name | snake }}/app/models.py]({{ plugin_name | snake }}/app/models.py). Add any fields as necessary for your specific content type.
-
-Remember to define the ``TYPE`` class attribute which is used for filtering purposes, and ``CONTENT_TYPES`` which
-defines which types of content are supported by the Repository. This is a list of classes such as
-{{ plugin_app_label | camel }}Content representing the various content types your plugin supports (that you want
-this repository type to support, if there is more than one repository type in your plugin).
-
-Also, if you want to provide validation that the whole collection of the content in your RepositoryVersion makes sense
-together, you do that by defining ``finalize_new_version`` on your repository model.
-
-### Serializer
-
-Next, add a corresponding serializer field on the in [{{ plugin_name | snake }}/app/serializers.py]({{ plugin_name | snake }}/app/serializers.py).
-
-### Viewset
-
-Last, add any additional routes to your [{{ plugin_name | snake }}/app/viewsets.py]({{ plugin_name | snake }}/app/viewsets.py).
-Note the sync route is predefined for you. This route kicks off a task [{{ plugin_name | snake }}.app.tasks.synchronizing.py]({{ plugin_name | snake }}.app.tasks.synchronizing.py).
-
-If you have more than one Repository type in your plugin, or you change the name of your existing one, you will also
-need to have a RepositoryVersionViewSet defined for it (just a viewset, no other objects needed). This hasfield, ``parent_viewset``, which should be set to the accompanying Repository class defined in your plugin.
-
-# Github Actions configuration
-
-The script for generating a CI/CD configuration provided in this repository can be used to change
-and update said configuration.
-It should be run with the following command.
-
-```
-$ ./plugin-template --github PLUGIN_NAME
-```
-
-The default behavior enables two build jobs that generate client libraries using the OpenAPI
-schema. One publishes to PyPI using the secret environment variable called $PYPI_API_TOKEN.
-The other job publishes the client to rubygems.org and requires the $RUBYGEMS_API_KEY secret
-to be set. Both environment variables can be set in the Github secrets settings page for the
-plugin repository. The job that publishes tagged builds to PyPI uses the same configs as the
-client publishing job.
-
-The before_install.sh, install.sh, before_script.sh, and script.sh can be augmented by plugin
-writers by creating specially named scripts in their `.github/workflows/scripts/` directory. The
-scripts are executed in the following order, with optional plugin provided scripts in bold:
-
-1. **pre_before_install.sh**
-1. before_install.sh
-1. **post_before_install.sh**
-1. install.sh
-1. **pre_before_script.sh**
-1. before_script.sh
-1. **post_before_script.sh**
-1. script.sh
-1. **post_script.sh**
-
-# A Plugin Completeness Checklist
-
-- [ ] Plugin django app is defined using PulpAppConfig as a parent
-- [ ] Plugin entry point is defined
-- [ ] Necessary models/serializers/viewsets are defined. At a minimum:
-    - [ ] models for plugin content type, repository, remote
-    - [ ] serializers for plugin content type, repository, remote
-    - [ ] viewset for plugin content type, repository, remote
-- [ ] Database migrations are generated and committed
-- [ ] Errors are handled according to Pulp conventions
-- [ ] Docs for plugin are available (any location and format preferred and provided by plugin writer)
