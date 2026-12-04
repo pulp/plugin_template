@@ -238,7 +238,7 @@ def main() -> int:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Create a new plugin and template all non-excluded files.",
+        help="Generate config, plugin boilerplate, test requirements, and CI files.",
     )
     parser.add_argument(
         "--verbose",
@@ -294,17 +294,24 @@ def main() -> int:
     sections = [
         section
         for section in ["generate_config", "bootstrap", "ci", "github", "test"]
-        if getattr(args, section) or args.all or (section == "generate_config" and write_new_config)
+        if getattr(args, section)
+        or args.all
+        or (section == "generate_config" and write_new_config)
+        or (section == "test" and args.bootstrap)
     ]
+    bootstrap_requirement = utils.pulpcore_requirement() if "bootstrap" in sections else None
     for section in sections:
-        write_template_section(config, section, plugin_root_dir, verbose=args.verbose)
+        write_template_section(
+            config, section, plugin_root_dir, bootstrap_requirement, verbose=args.verbose
+        )
 
     # This is a dummy call left here as an example for future migrations to come.
     migrate_dummy(plugin_root_dir, config, sections)
 
     remove_deprecated_files(plugin_root_dir, sections)
 
-    reformat_files(plugin_root_dir, config)
+    if any(section != "generate_config" for section in sections):
+        reformat_files(plugin_root_dir)
 
     return 0
 
@@ -364,7 +371,11 @@ def migrate_dummy(plugin_root_dir: Path, config: dict[str, t.Any], sections: lis
 
 
 def write_template_section(
-    config: dict[str, t.Any], section: str, plugin_root_dir: Path, verbose: bool = False
+    config: dict[str, t.Any],
+    section: str,
+    plugin_root_dir: Path,
+    bootstrap_requirement: str | None = None,
+    verbose: bool = False,
 ) -> None:
     """
     Template or copy all files for the section.
@@ -393,7 +404,6 @@ def write_template_section(
     files_templated = 0
     files_copied = 0
 
-    PULPDOCS_BRANCH = "main"
     template_vars = {
         "section": section,
         "setup_py": (plugin_root_dir / "setup.py").exists(),
@@ -401,11 +411,16 @@ def write_template_section(
         "python_version": utils.min_python_version(plugin_root_dir),
         "ci_update_hour": sum((ord(c) for c in config["plugin_app_label"])) % 24,
         "current_version": utils.current_version(plugin_root_dir),
-        "pulpdocs_branch": PULPDOCS_BRANCH,
-        "is_pulpdocs_member": config["plugin_name"] in utils.get_pulpdocs_members(PULPDOCS_BRANCH),
+        "pulpcore_requirement": bootstrap_requirement,
         "config": config,
         **config,
     }
+    if section == "github":
+        pulpdocs_branch = "main"
+        template_vars["pulpdocs_branch"] = pulpdocs_branch
+        template_vars["is_pulpdocs_member"] = config["plugin_name"] in utils.get_pulpdocs_members(
+            pulpdocs_branch
+        )
 
     relative_path_set = generate_relative_path_set(section_templates_dir)
     for relative_path in relative_path_set:
@@ -517,10 +532,10 @@ def remove_deprecated_files(plugin_root_dir: Path, sections: list[str]) -> None:
         print("  No deprecated files found.")
 
 
-def reformat_files(plugin_root_dir: Path, config: dict[str, t.Any]) -> None:
+def reformat_files(plugin_root_dir: Path) -> None:
     try:
-        subprocess.run(["ruff", "format"], cwd=plugin_root_dir)
-        subprocess.run(["ruff", "check", "--select", "I", "--fix"], cwd=plugin_root_dir)
+        subprocess.run(["ruff", "format"], cwd=plugin_root_dir, check=True)
+        subprocess.run(["ruff", "check", "--select", "I", "--fix"], cwd=plugin_root_dir, check=True)
     except FileNotFoundError:
         pass
 

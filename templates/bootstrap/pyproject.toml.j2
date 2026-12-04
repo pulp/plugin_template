@@ -1,8 +1,5 @@
 [build-system]
-requires = [
-    "setuptools >= 40.8.0",
-    "wheel >= 0.29.0",
-]
+requires = ["setuptools>=77.0.3"]
 build-backend = 'setuptools.build_meta'
 
 [project]
@@ -10,11 +7,11 @@ name = "{{ plugin_name | dash }}"
 version = "{{ current_version }}"
 description = "{{ plugin_name | dash }} plugin for the Pulp Project"
 readme = "README.md"
+license = "GPL-2.0-or-later"
 authors = [
   {name="AUTHOR", email="author@email.here"},
 ]
 classifiers = [
-  "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
   "Operating System :: POSIX :: Linux",
   "Framework :: Django",
   "Programming Language :: Python",
@@ -26,7 +23,7 @@ classifiers = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-  "pulpcore>=3.70.0,<3.100",
+  "{{ pulpcore_requirement }}",
 ]
 
 [project.urls]
@@ -38,7 +35,7 @@ Changelog = "https://example.com/changes/"
 
 
 [project.entry-points."pulpcore.plugin"]
-{{ plugin_name }} = "{{ plugin_name | snake }}:default_app_config"
+{{ plugin_name | snake }} = "{{ plugin_name | snake }}:default_app_config"
 
 [tool.setuptools.packages.find]
 where = ["."]

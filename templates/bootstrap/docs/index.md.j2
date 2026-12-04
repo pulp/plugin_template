@@ -1,12 +1,6 @@
-# Welcome to Pulp {{ plugin_label | upper }}
+# Welcome to Pulp {{ plugin_app_label | upper }}
 
-The `{{ plugin_label | upper }}` plugin extends pulpcore to support hosting {{ plugin_label }} packages.
-This plugin is a part of the Pulp Project, and assumes some familiarity with the
-[pulpcore documentation](site:pulpcore/).
+The `{{ plugin_name | snake }}` plugin extends Pulp to host {{ plugin_app_label | dash }} content.
 
-If you are just getting started, we recommend:
-
-- [Getting Started with {{ plugin_label | upper }}](site:{{ plugin_name }}/docs/tutorials/getting-started.md),
-  for a starting out with a common use case.
-
-
+- [Run the plugin locally](tutorials/getting-started.md)
+- [Pulp plugin concepts](https://pulpproject.org/pulpcore/docs/dev/learn/plugin-concepts/)

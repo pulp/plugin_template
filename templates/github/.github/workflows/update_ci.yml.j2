@@ -32,7 +32,7 @@ jobs:
 
       {{ setup_python() | indent(6) }}
 
-      {{ install_python_deps(["gitpython", "packaging", "-r", "plugin_template/requirements.txt"]) | indent(6) }}
+      {{ install_python_deps(["-r", "plugin_template/requirements.txt"]) | indent(6) }}
 
       {{ configure_git() | indent(6) }}
 
@@ -43,7 +43,7 @@ jobs:
       - name: "Run update"
         working-directory: "{{ plugin_name }}"
         run: |
-          ../plugin_template/scripts/update_ci.sh{% if branch != plugin_default_branch %} --release{% endif %}
+          ../plugin_template/scripts/update_ci.sh
 
       - name: "Create Pull Request for CI files"
         uses: "peter-evans/create-pull-request@v8"

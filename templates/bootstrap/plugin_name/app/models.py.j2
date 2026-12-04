@@ -5,13 +5,10 @@ Check `Plugin Writer's Guide`_ for more details.
     https://pulpproject.org/pulpcore/docs/dev/
 """
 
-from logging import getLogger
-
 from django.db import models
 
 from pulpcore.plugin.models import (
     Content,
-    ContentArtifact,
     Remote,
     Repository,
     Publication,
@@ -19,25 +16,13 @@ from pulpcore.plugin.models import (
 )
 from pulpcore.plugin.util import get_domain_pk
 
-logger = getLogger(__name__)
-
 
 class {{ plugin_app_label | camel }}Content(Content):
     """
     The "{{ plugin_app_label | dash }}" content type.
 
-    Define fields you need for your new content type and
-    specify uniqueness constraint to identify unit of this type.
-
-    For example::
-
-        field1 = models.TextField()
-        field2 = models.IntegerField()
-        field3 = models.CharField()
-
-        class Meta:
-            default_related_name = "%(app_label)s_%(model_name)s"
-            unique_together = ("field1", "field2")
+    Keep the child table's _pulp_domain in the uniqueness constraint so that
+    different domains can store content with the same name.
     """
 
     TYPE = "{{ plugin_app_label | dash }}"
@@ -86,6 +71,7 @@ class {{ plugin_app_label | camel }}Repository(Repository):
     TYPE = "{{ plugin_app_label | dash }}"
 
     CONTENT_TYPES = [{{ plugin_app_label | camel }}Content]
+    REMOTE_TYPES = [{{ plugin_app_label | camel }}Remote]
 
     class Meta:
         default_related_name = "%(app_label)s_%(model_name)s"
