@@ -304,7 +304,8 @@ def main() -> int:
 
     remove_deprecated_files(plugin_root_dir, sections)
 
-    reformat_files(plugin_root_dir, config)
+    if any(section != "generate_config" for section in sections):
+        reformat_files(plugin_root_dir)
 
     return 0
 
@@ -393,7 +394,6 @@ def write_template_section(
     files_templated = 0
     files_copied = 0
 
-    PULPDOCS_BRANCH = "main"
     template_vars = {
         "section": section,
         "setup_py": (plugin_root_dir / "setup.py").exists(),
@@ -401,11 +401,15 @@ def write_template_section(
         "python_version": utils.min_python_version(plugin_root_dir),
         "ci_update_hour": sum((ord(c) for c in config["plugin_app_label"])) % 24,
         "current_version": utils.current_version(plugin_root_dir),
-        "pulpdocs_branch": PULPDOCS_BRANCH,
-        "is_pulpdocs_member": config["plugin_name"] in utils.get_pulpdocs_members(PULPDOCS_BRANCH),
         "config": config,
         **config,
     }
+    if section == "github":
+        pulpdocs_branch = "main"
+        template_vars["pulpdocs_branch"] = pulpdocs_branch
+        template_vars["is_pulpdocs_member"] = config["plugin_name"] in utils.get_pulpdocs_members(
+            pulpdocs_branch
+        )
 
     relative_path_set = generate_relative_path_set(section_templates_dir)
     for relative_path in relative_path_set:
@@ -517,10 +521,10 @@ def remove_deprecated_files(plugin_root_dir: Path, sections: list[str]) -> None:
         print("  No deprecated files found.")
 
 
-def reformat_files(plugin_root_dir: Path, config: dict[str, t.Any]) -> None:
+def reformat_files(plugin_root_dir: Path) -> None:
     try:
-        subprocess.run(["ruff", "format"], cwd=plugin_root_dir)
-        subprocess.run(["ruff", "check", "--select", "I", "--fix"], cwd=plugin_root_dir)
+        subprocess.run(["ruff", "format"], cwd=plugin_root_dir, check=True)
+        subprocess.run(["ruff", "check", "--select", "I", "--fix"], cwd=plugin_root_dir, check=True)
     except FileNotFoundError:
         pass
 
