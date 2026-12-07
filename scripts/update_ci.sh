@@ -8,29 +8,9 @@ then
   exit 1
 fi
 
-if [ "${1:-}" = "--release" ]
-then
-  echo "Running on a release branch"
-
-  sed -i \
-    -e 's/^\(ci_update_docs: \)true$/\1false/' \
-    -e 's/^\(docs_test: \)true$/\1false/' \
-    "template_config.yml"
-fi
-
 PLUGIN_NAME="$(python ../plugin_template/scripts/get_template_config_value.py plugin_name)"
-CI_UPDATE_DOCS="$(python ../plugin_template/scripts/get_template_config_value.py ci_update_docs)"
 
-if [[ "${CI_UPDATE_DOCS}" == "True" ]]; then
-  DOCS=("--docs")
-else
-  DOCS=()
-fi
-
-pushd ../plugin_template
-  pip install -r requirements.txt
-  ./plugin-template --github "${DOCS[@]}" "${PLUGIN_NAME}"
-popd
+../plugin_template/plugin-template --github "$PLUGIN_NAME"
 
 if [[ $(git status --porcelain) ]]; then
   git add -A
@@ -39,8 +19,8 @@ else
   echo "No updates needed"
 fi
 
-# Check that pulpcore lowerbounds is set to a supported branch
-if [[ "${PLUGIN_NAME}" != "pulpcore" ]]; then
+# Check that the pulpcore lower bound is set to a supported branch.
+if [[ "$PLUGIN_NAME" != "pulpcore" ]]; then
   python ../plugin_template/scripts/update_core_lowerbound.py
   if [[ $(git status --porcelain) ]]; then
     git add -A
