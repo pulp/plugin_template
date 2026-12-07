@@ -157,7 +157,7 @@ GITHUB_CONTEXT: "{{ '${{ github.event.pull_request.commits_url }}' }}"
 - TEST: "lowerbounds"
 {%- endif %}
 {%- if performance and test_performance %}
-{%- if test_performance is iterable and test_performance|length > 1 %}
+{%- if test_performance is iterable and test_performance is not string %}
 {%- for test in test_performance %}
 - TEST: "performance"
   PERFORMANCE_TEST: "{{test}}"
